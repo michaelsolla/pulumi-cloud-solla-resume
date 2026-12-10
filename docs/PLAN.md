@@ -164,4 +164,9 @@ What a visitor sees in 90 seconds on [resume.solla.app](https://resume.solla.app
 - GitLab CI: WIF + `PULUMI_ACCESS_TOKEN` (masked, **not** Protected). That token is not stored on GitHub.
 - `GITLAB_TOKEN` on GitHub is copy-only (`write_repository`).
 - Project-IAM grants for `gitlab-ci-deployer` must be applied once with a privileged identity; CI cannot self-escalate.
+- CI identities are split and GCP enforces it: any branch's `pulumi preview` runs as `gitlab-ci-previewer` (project Viewer, read-only); only `main`-branch pipelines can impersonate `gitlab-ci-deployer`.
+- `gitlab-ci-deployer` holds `run.admin`, `serviceUsageViewer`, `browser`, `compute.viewer`, Artifact Registry admin on the `hello-world` repository only, and `actAs` on the Cloud Run runtime account only. Enabling APIs, creating service accounts and IAM changes are local owner applies.
+- Cloud Run runs as `resume-run-runtime`, which has no project roles (only image read on `hello-world`).
+- The default compute service account no longer holds project Editor; the GKE lab grants it `container.defaultNodeServiceAccount` while the lab exists.
+- The default VPC's `default-allow-ssh` / `default-allow-rdp` rules (0.0.0.0/0) are deleted, and unused default APIs (BigQuery family, Dataform, Dataplex, Datastore, Cloud SQL component) are disabled. These were one-time `gcloud` changes, not Pulumi-managed.
 - The GKE lab uses local Application Default Credentials when `gke-up.sh` runs, not the GitLab deployer service account.

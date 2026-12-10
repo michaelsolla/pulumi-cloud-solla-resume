@@ -3,7 +3,11 @@
 # Auth uses GCP Workload Identity Federation (WIF) -- see infra/gitlab-wif.ts
 # for the resources this depends on. No static GCP credentials are stored in
 # GitLab: each job exchanges a short-lived GitLab OIDC token for GCP access by
-# impersonating the `gitlab-ci-deployer` service account.
+# impersonating a service account:
+#   - `pulumi:preview` (any branch) -> `gitlab-ci-previewer`, read-only
+#   - `pulumi:deploy` (main only)   -> `gitlab-ci-deployer`
+# GCP enforces the split, not just the `rules:` below: the deployer only
+# trusts tokens whose ref is the `main` branch.
 #
 # GitHub is the canonical repository (humans and cloud agents). A GitHub
 # Action copies git refs here; this file remains the only production deploy path.
@@ -44,6 +48,7 @@ variables:
   PULUMI_STACK: dev
   GCP_WORKLOAD_IDENTITY_PROVIDER: "projects/569199553236/locations/global/workloadIdentityPools/gitlab-pool/providers/gitlab-provider"
   GCP_SERVICE_ACCOUNT: "gitlab-ci-deployer@pulumi-gcp-ed-msolla.iam.gserviceaccount.com"
+  GCP_PREVIEW_SERVICE_ACCOUNT: "gitlab-ci-previewer@pulumi-gcp-ed-msolla.iam.gserviceaccount.com"
   GCP_ARTIFACT_REGISTRY_HOST: "us-central1-docker.pkg.dev"
   # Point the Docker daemon that Pulumi's docker provider looks for at the
   # dind service. No TLS: both containers are ephemeral and only exist for
@@ -101,6 +106,9 @@ pulumi:preview:
   extends: .gcp_wif_auth
   stage: preview
   interruptible: true
+  variables:
+    # Read-only identity; the deployer refuses tokens from non-main refs.
+    GCP_SERVICE_ACCOUNT: "${GCP_PREVIEW_SERVICE_ACCOUNT}"
   rules:
     # Native GitLab merge requests (optional review UI).
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'

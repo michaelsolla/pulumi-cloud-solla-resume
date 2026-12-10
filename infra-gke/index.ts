@@ -54,6 +54,24 @@ const minMasterVersion = engineVersions.releaseChannelLatestVersion.apply(
   },
 );
 
+// Autopilot nodes run as the default compute SA. It no longer holds project
+// Editor, so grant the minimal node role (logging, monitoring, metadata)
+// before the cluster exists. Image pulls are covered by the Cloud Run stack's
+// artifactregistry.reader grant on the hello-world repository.
+const projectInfo = gcp.organizations.getProjectOutput({ projectId: project });
+const nodeServiceAccountRole = new gcp.projects.IAMMember(
+  "autopilot-node-sa",
+  {
+    project,
+    role: "roles/container.defaultNodeServiceAccount",
+    member: projectInfo.number.apply(
+      (number) =>
+        `serviceAccount:${number}-compute@developer.gserviceaccount.com`,
+    ),
+  },
+  { dependsOn: enabledApis },
+);
+
 // Regional Autopilot: control-plane fee is covered by the GKE monthly credit
 // for one Autopilot cluster. Pods still bill. deletionProtection is off so
 // `pulumi destroy` can actually tear it down after a demo.
@@ -68,7 +86,7 @@ const cluster = new gcp.container.Cluster(
     minMasterVersion,
     description: "On-demand resume lab. Destroy when idle. No public load balancer.",
   },
-  { dependsOn: enabledApis },
+  { dependsOn: [...enabledApis, nodeServiceAccountRole] },
 );
 
 const kubeconfig = pulumi

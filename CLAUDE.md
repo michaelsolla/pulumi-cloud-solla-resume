@@ -28,13 +28,13 @@ cd infra && npm install && pulumi stack select dev && pulumi preview
 ./scripts/gke-down.sh
 ```
 
-Do not run `pulumi up` on the `infra/` `dev` stack locally unless asked: production deploys go through GitLab CI.
+Do not run `pulumi up` on the `infra/` `dev` stack locally unless asked: production deploys go through GitLab CI. The exception is IAM, service-account or API-enablement changes, which CI is not allowed to apply.
 
 ## Architecture
 
 **Three Pulumi projects, one container.**
 
-- `infra/` (project `pulumi-gcp-ed`, stack `dev`): enables APIs, creates the Artifact Registry repo, builds and pushes `app/` with `docker.Image` (`linux/amd64`), deploys Cloud Run v2 (public `allUsers` invoker, scale 0–2), and maps the custom domain. Cloud Run is pinned to `image.repoDigest`, not `:latest`, so each push rolls a new revision. `gitlab-wif.ts` is a ComponentResource that sets up keyless Workload Identity Federation for GitLab CI (pool/provider restricted to the GitLab project path, plus the `gitlab-ci-deployer` service account). Resource names still say `hello-world` from the project's origin; renaming them would replace live resources.
+- `infra/` (project `pulumi-gcp-ed`, stack `dev`): enables APIs, creates the Artifact Registry repo, builds and pushes `app/` with `docker.Image` (`linux/amd64`), deploys Cloud Run v2 (public `allUsers` invoker, scale 0–2), and maps the custom domain. Cloud Run is pinned to `image.repoDigest`, not `:latest`, so each push rolls a new revision. Cloud Run runs as the dedicated `resume-run-runtime` account (no project roles) with `cpuIdle` request-based billing. `gitlab-wif.ts` is a ComponentResource that sets up keyless Workload Identity Federation for GitLab CI: the pool trusts only this GitLab project, any branch may impersonate the read-only `gitlab-ci-previewer`, and only the `main` branch may impersonate `gitlab-ci-deployer`. The deployer cannot create service accounts, change IAM or enable APIs, so changes to those resources must be applied locally with an owner identity (`pulumi up` on `dev`) before merging. Resource names still say `hello-world` from the project's origin; renaming them would replace live resources.
 - `infra-k8s/` (stack `local`): builds the same Dockerfile for `linux/arm64` with `skipPush`, loads it into kind via a `@pulumi/command` `kind load`, and deploys a Namespace/Deployment/ClusterIP Service (`imagePullPolicy: Never`). Not in CI.
 - `infra-gke/` (stack `lab`): regional Autopilot cluster on the latest version of the configured release channel (default `REGULAR`), `deletionProtection` off. It does not build an image: it reads `imageDigest` from the Cloud Run stack through a `StackReference` (config `cloudRunStack`), or from `pulumi config set image`. Not in CI.
 

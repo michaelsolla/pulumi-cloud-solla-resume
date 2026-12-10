@@ -42,14 +42,27 @@ const gitlabProjectPath =
   config.get("gitlabProjectPath") ||
   "michael.solla/pulumi-cloud-solla-resume";
 
+// Cloud Run revisions run as this account. It holds no project roles: the
+// only grant is read access to the one image repository below. The default
+// compute SA (project Editor out of the box) is no longer used by the
+// public service.
+const runtimeServiceAccount = new gcp.serviceaccount.Account(
+  "cloud-run-runtime",
+  {
+    accountId: "resume-run-runtime",
+    displayName: "Resume Cloud Run runtime",
+    description:
+      "Identity of the public resume service. No project roles; reads images from hello-world only.",
+  },
+  { dependsOn: enabledApis },
+);
+
 const gitlabCiWif = new GitlabCiWif(
   "gitlab-ci",
   {
     projectId: project,
     gitlabProjectPath,
-    computeDefaultServiceAccountEmail: projectInfo.number.apply(
-      (number) => `${number}-compute@developer.gserviceaccount.com`,
-    ),
+    runtimeServiceAccountEmail: runtimeServiceAccount.email,
   },
   { dependsOn: enabledApis },
 );
@@ -101,6 +114,19 @@ const image = new docker.Image(
   { dependsOn: [repository] },
 );
 
+// The Cloud Run service pulls as its runtime account.
+const runtimeImageReader = new gcp.artifactregistry.RepositoryIamMember(
+  "cloud-run-runtime-image-reader",
+  {
+    repository: repository.name,
+    location: region,
+    role: "roles/artifactregistry.reader",
+    member: pulumi.interpolate`serviceAccount:${runtimeServiceAccount.email}`,
+  },
+);
+
+// GKE Autopilot nodes in the on-demand lab (infra-gke/) still pull as the
+// default compute SA. Kept so the lab can run the image Cloud Run ships.
 new gcp.artifactregistry.RepositoryIamMember("cloud-run-image-reader", {
   repository: repository.name,
   location: region,
@@ -111,6 +137,15 @@ new gcp.artifactregistry.RepositoryIamMember("cloud-run-image-reader", {
   ),
 });
 
+// CI manages this repository (cleanup policies, IAM) and pushes to it. Admin
+// is granted on this one repository instead of project-wide.
+new gcp.artifactregistry.RepositoryIamMember("gitlab-ci-deployer-repo-admin", {
+  repository: repository.name,
+  location: region,
+  role: "roles/artifactregistry.admin",
+  member: pulumi.interpolate`serviceAccount:${gitlabCiWif.serviceAccountEmail}`,
+});
+
 const service = new gcp.cloudrunv2.Service(
   "hello-world",
   {
@@ -118,6 +153,7 @@ const service = new gcp.cloudrunv2.Service(
     location: region,
     ingress: "INGRESS_TRAFFIC_ALL",
     template: {
+      serviceAccount: runtimeServiceAccount.email,
       containers: [
         {
           // repoDigest is repository@sha256:... — unique per push, so Cloud
@@ -129,6 +165,10 @@ const service = new gcp.cloudrunv2.Service(
               cpu: "1",
               memory: "512Mi",
             },
+            // Request-based billing: CPU is only allocated (and billed)
+            // while a request is in flight, not for an idle instance's
+            // whole lifetime.
+            cpuIdle: true,
           },
         },
       ],
@@ -138,7 +178,7 @@ const service = new gcp.cloudrunv2.Service(
       },
     },
   },
-  { dependsOn: [image] },
+  { dependsOn: [image, runtimeImageReader] },
 );
 
 new gcp.cloudrunv2.ServiceIamMember("hello-world-public", {
@@ -182,3 +222,7 @@ export const dnsRecords = domainMapping.statuses.apply((statuses) =>
 // (or into GitLab CI/CD variables) after the first `pulumi up`.
 export const gitlabCiWifProviderName = gitlabCiWif.providerName;
 export const gitlabCiServiceAccountEmail = gitlabCiWif.serviceAccountEmail;
+// Feature-branch `pulumi preview` jobs impersonate this read-only account.
+export const gitlabCiPreviewServiceAccountEmail =
+  gitlabCiWif.previewServiceAccountEmail;
+export const runtimeServiceAccountEmail = runtimeServiceAccount.email;
