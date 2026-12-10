@@ -152,6 +152,12 @@ const service = new gcp.cloudrunv2.Service(
     name: "hello-world",
     location: region,
     ingress: "INGRESS_TRAFFIC_ALL",
+    // Service-level scaling, separate from template.scaling below. Cloud Run
+    // always returns this block with defaults; declaring them stops every
+    // preview from proposing to remove it.
+    scaling: {
+      minInstanceCount: 0,
+    },
     template: {
       serviceAccount: runtimeServiceAccount.email,
       containers: [
