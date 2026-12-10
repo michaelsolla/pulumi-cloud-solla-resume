@@ -10,8 +10,14 @@
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@pulumi/docker": "^4.6.0",
-    "@pulumi/gcp": "^8.20.0",
-    "@pulumi/pulumi": "^3.160.0"
+    "@pulumi/docker": "^4.11.2",
+    "@pulumi/gcp": "^8.41.1",
+    "@pulumi/pulumi": "^3.280.0"
+  },
+  "overrides": {
+    "@npmcli/package-json": {
+      ".": "^7.0.5",
+      "glob": "^14.0.9"
+    }
   }
 }
