@@ -209,6 +209,74 @@ const domainMapping = new gcp.cloudrun.DomainMapping(
   { dependsOn: [service] },
 );
 
+// Uptime check + email alert for the public site. Free: uptime checks get
+// 1M executions/month and alerts on uptime metrics are never billed. Also the
+// only warning if the Cloud Run budget cap ever pauses the service.
+// Monitoring API is on by default in every project, so it is not in
+// requiredApis (enabling APIs is not CI's job). Set the address with
+// `pulumi config set --secret alertEmail <address>`; unset, nothing is made.
+const alertEmail = config.getSecret("alertEmail");
+let uptimeCheckId: pulumi.Output<string> | undefined;
+if (alertEmail) {
+  const alertChannel = new gcp.monitoring.NotificationChannel("site-alert-email", {
+    displayName: "Resume site alerts",
+    type: "email",
+    labels: { email_address: alertEmail },
+  });
+
+  const uptimeCheck = new gcp.monitoring.UptimeCheckConfig("resume-uptime", {
+    displayName: customDomain,
+    timeout: "10s",
+    period: "300s",
+    httpCheck: {
+      path: "/",
+      port: 443,
+      useSsl: true,
+      validateSsl: true,
+      acceptedResponseStatusCodes: [{ statusClass: "STATUS_CLASS_2XX" }],
+    },
+    // Catches a 200 that is not the resume page (e.g. a placeholder).
+    contentMatchers: [{ content: "resume.pdf", matcher: "CONTAINS_STRING" }],
+    monitoredResource: {
+      type: "uptime_url",
+      labels: { project_id: project, host: customDomain },
+    },
+  });
+  uptimeCheckId = uptimeCheck.uptimeCheckId;
+
+  new gcp.monitoring.AlertPolicy("resume-down-alert", {
+    displayName: `${customDomain} is down`,
+    combiner: "OR",
+    conditions: [
+      {
+        displayName: "Uptime check failing",
+        conditionThreshold: {
+          filter: pulumi.interpolate`metric.type="monitoring.googleapis.com/uptime_check/check_passed" AND metric.label.check_id="${uptimeCheck.uptimeCheckId}" AND resource.type="uptime_url"`,
+          aggregations: [
+            {
+              alignmentPeriod: "1200s",
+              perSeriesAligner: "ALIGN_NEXT_OLDER",
+              crossSeriesReducer: "REDUCE_COUNT_FALSE",
+              groupByFields: ["resource.label.*"],
+            },
+          ],
+          // More than one checker region failing, for a minute.
+          comparison: "COMPARISON_GT",
+          thresholdValue: 1,
+          duration: "60s",
+          trigger: { count: 1 },
+        },
+      },
+    ],
+    notificationChannels: [alertChannel.name],
+    alertStrategy: { autoClose: "1800s" },
+    documentation: {
+      mimeType: "text/markdown",
+      content: `${customDomain} is failing its uptime check from more than one region. Check the Cloud Run service \`hello-world\` (us-central1), the latest GitLab deploy, and whether the Cloud Run budget cap paused the service.`,
+    },
+  });
+}
+
 export const repositoryUrl = pulumi.interpolate`${region}-docker.pkg.dev/${project}/${repositoryId}`;
 export const imageUrl = image.imageName;
 export const imageDigest = image.repoDigest;
@@ -232,3 +300,4 @@ export const gitlabCiServiceAccountEmail = gitlabCiWif.serviceAccountEmail;
 export const gitlabCiPreviewServiceAccountEmail =
   gitlabCiWif.previewServiceAccountEmail;
 export const runtimeServiceAccountEmail = runtimeServiceAccount.email;
+export const siteUptimeCheckId = uptimeCheckId;
