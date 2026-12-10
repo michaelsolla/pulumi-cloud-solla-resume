@@ -19,6 +19,10 @@ updates:
     directory: /app
     schedule:
       interval: monthly
+    ignore:
+      # Even-numbered Node majors are the LTS lines; skip the odd ones.
+      - dependency-name: node
+        versions: [">=23 <24", ">=25 <26", ">=27 <28", ">=29 <30"]
 
   - package-ecosystem: github-actions
     directory: /
