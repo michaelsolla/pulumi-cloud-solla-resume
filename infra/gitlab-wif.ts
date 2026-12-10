@@ -11,13 +11,12 @@ export interface GitlabCiWifArgs {
    */
   gitlabProjectPath: string;
   /**
-   * Email of the runtime service account Cloud Run revisions run as (the
-   * default compute SA, unless the service sets a custom one). Deploying a
-   * new revision requires `iam.serviceaccounts.actAs` on this exact SA --
-   * granting it project-wide would let the deployer impersonate every
-   * service account in the project.
+   * Email of the dedicated service account Cloud Run revisions run as.
+   * Deploying a new revision requires `iam.serviceaccounts.actAs` on this
+   * exact SA -- granting it project-wide would let the deployer impersonate
+   * every service account in the project.
    */
-  computeDefaultServiceAccountEmail: pulumi.Input<string>;
+  runtimeServiceAccountEmail: pulumi.Input<string>;
 }
 
 /**
@@ -29,14 +28,17 @@ export interface GitlabCiWifArgs {
  *    `ref`) are checked against the WorkloadIdentityPoolProvider below.
  * 3. If `attribute.project_path` matches this GitLab project, GCP's Security
  *    Token Service exchanges the GitLab token for a short-lived federated GCP
- *    token that can impersonate `gitlab-ci-deployer` -- allowed only because of
- *    the `iam.workloadIdentityUser` binding scoped to that exact principal set.
- * 4. `pulumi preview`/`up` then runs as that service account. No static JSON
- *    key ever leaves GCP or gets stored in GitLab.
+ *    token. Which service account it may impersonate depends on the ref:
+ *    - any branch of the project -> `gitlab-ci-previewer` (read-only)
+ *    - the `main` branch only    -> `gitlab-ci-deployer` (can change things)
+ * 4. `pulumi preview` runs as the previewer, `pulumi up` as the deployer. No
+ *    static JSON key ever leaves GCP or gets stored in GitLab.
  */
 export class GitlabCiWif extends pulumi.ComponentResource {
   /** Email of the service account GitLab CI impersonates. */
   public readonly serviceAccountEmail: pulumi.Output<string>;
+  /** Email of the read-only service account feature-branch previews use. */
+  public readonly previewServiceAccountEmail: pulumi.Output<string>;
   /**
    * Fully qualified provider resource name, e.g.
    * `projects/<number>/locations/global/workloadIdentityPools/gitlab-pool/providers/gitlab-provider`.
@@ -70,14 +72,17 @@ export class GitlabCiWif extends pulumi.ComponentResource {
         workloadIdentityPoolProviderId: "gitlab-provider",
         displayName: "GitLab OIDC",
         // Only pipelines from this exact GitLab project may federate at all.
-        // Tighten further (e.g. `&& attribute.ref == 'refs/heads/main'`) if
-        // preview and deploy should have different trust boundaries -- for
-        // now the .gitlab-ci.yml `rules:` blocks are what separate them.
         attributeCondition: `attribute.project_path == '${args.gitlabProjectPath}'`,
         attributeMapping: {
           "google.subject": "assertion.sub",
           "attribute.project_path": "assertion.project_path",
           "attribute.ref": "assertion.ref",
+          // "true" only for pipelines on the main *branch* (a tag named
+          // `main` does not count). The deployer binding below keys on it,
+          // so a feature branch cannot get deploy credentials even if its
+          // .gitlab-ci.yml asks for them.
+          "attribute.main_branch":
+            "assertion.ref_type == 'branch' && assertion.ref == 'main' ? 'true' : 'false'",
         },
         oidc: {
           issuerUri: "https://gitlab.com",
@@ -97,14 +102,15 @@ export class GitlabCiWif extends pulumi.ComponentResource {
       { parent: this },
     );
 
-    // Least-privilege roles for what this stack actually manages -- Cloud
-    // Run, Artifact Registry, and API enablement. Pulumi *state* lives in
+    // Project-level roles for what CI deploys. Pulumi *state* lives in
     // Pulumi Cloud (via PULUMI_ACCESS_TOKEN in CI), not GCP, so no
-    // storage/state roles are needed here.
+    // storage/state roles are needed here. Artifact Registry admin is
+    // granted on the one repository in index.ts, not here. Enabling a new
+    // API, creating service accounts and changing IAM are not CI's job:
+    // apply those locally with an owner identity.
     const projectRoles = [
-      "roles/run.admin",
-      "roles/artifactregistry.admin",
-      "roles/serviceusage.serviceUsageAdmin",
+      "roles/run.admin", // service, revisions, public invoker binding, domain mapping
+      "roles/serviceusage.serviceUsageViewer", // read API enablement state
       "roles/browser", // resourcemanager.projects.get, used by getProjectOutput()
       "roles/compute.viewer", // compute.regions.list, probed by the gcp provider on startup
     ];
@@ -125,34 +131,70 @@ export class GitlabCiWif extends pulumi.ComponentResource {
     // `actAs` the runtime service account, not just manage the Cloud Run
     // resource itself -- scoped to that one SA, not project-wide.
     new gcp.serviceaccount.IAMMember(
-      `${name}-compute-sa-actas`,
+      `${name}-runtime-sa-actas`,
       {
-        serviceAccountId: pulumi.interpolate`projects/-/serviceAccounts/${args.computeDefaultServiceAccountEmail}`,
+        serviceAccountId: pulumi.interpolate`projects/-/serviceAccounts/${args.runtimeServiceAccountEmail}`,
         role: "roles/iam.serviceAccountUser",
         member: pulumi.interpolate`serviceAccount:${deployer.email}`,
       },
       { parent: this },
     );
 
-    // The actual "keyless" trust edge: only principals matching the
-    // attribute condition above may impersonate the deployer SA.
-    const principalSet = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.project_path/${args.gitlabProjectPath}`;
+    // Read-only identity for `pulumi preview` on feature branches and merge
+    // requests. Viewer can read resource state but change nothing.
+    const previewer = new gcp.serviceaccount.Account(
+      `${name}-preview-sa`,
+      {
+        accountId: "gitlab-ci-previewer",
+        displayName: "GitLab CI previewer (WIF, read-only)",
+        description:
+          "Impersonated by GitLab CI/CD on any branch to run `pulumi preview`",
+      },
+      { parent: this },
+    );
+
+    new gcp.projects.IAMMember(
+      `${name}-preview-viewer`,
+      {
+        project: args.projectId,
+        role: "roles/viewer",
+        member: pulumi.interpolate`serviceAccount:${previewer.email}`,
+      },
+      { parent: this },
+    );
+
+    // The "keyless" trust edges. Any pipeline in the GitLab project may
+    // impersonate the previewer; only main-branch pipelines the deployer.
+    const anyRef = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.project_path/${args.gitlabProjectPath}`;
+    const mainBranch = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.main_branch/true`;
 
     new gcp.serviceaccount.IAMMember(
-      `${name}-wif-user`,
+      `${name}-preview-wif-user`,
+      {
+        serviceAccountId: previewer.name,
+        role: "roles/iam.workloadIdentityUser",
+        member: anyRef,
+      },
+      { parent: this, dependsOn: [provider] },
+    );
+
+    new gcp.serviceaccount.IAMMember(
+      `${name}-wif-user-main`,
       {
         serviceAccountId: deployer.name,
         role: "roles/iam.workloadIdentityUser",
-        member: principalSet,
+        member: mainBranch,
       },
       { parent: this, dependsOn: [provider] },
     );
 
     this.serviceAccountEmail = deployer.email;
+    this.previewServiceAccountEmail = previewer.email;
     this.providerName = provider.name;
 
     this.registerOutputs({
       serviceAccountEmail: this.serviceAccountEmail,
+      previewServiceAccountEmail: this.previewServiceAccountEmail,
       providerName: this.providerName,
     });
   }
