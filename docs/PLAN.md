@@ -134,7 +134,7 @@ What a visitor sees in 90 seconds on [resume.solla.app](https://resume.solla.app
 - [x] Trade-offs (decision-making, not a feature list): Pulumi vs Terraform; Cloud Run always-on vs GKE on-demand; ClusterIP and no HTTP(S) LB; GitHub for humans and cloud agents, GitLab for deploy
 - [x] Honest status: Cloud Run **live** (the page is the proof); GKE lab **offline by default** (no public GKE URL; no cluster left running just for a green badge)
 - [x] GitHub + GitLab links; GitLab pipeline badge (WIF deploy)
-- [x] Security, stated plainly: GCP is keyless WIF. Pulumi Cloud uses a GitLab `PULUMI_ACCESS_TOKEN` (masked, **not** Protected) so feature-branch `preview` can log in — acceptable on a solo personal repo; a team would use Pulumi OIDC/ESC and protected branches. That token is not stored on GitHub.
+- [x] Security, stated plainly: CI is keyless. GitLab OIDC tokens are exchanged for GCP access (WIF) and for a short-lived Pulumi Cloud login (Pulumi OIDC); feature branches get a read-only GCP identity, and GitHub `main` only changes through a PR.
 - [x] README: short summary, live URL, stack, setup, GitHub vs GitLab roles
 
 ### 4. Optional later
@@ -142,7 +142,7 @@ What a visitor sees in 90 seconds on [resume.solla.app](https://resume.solla.app
 - Helm once a plain Deployment is solid
 - GitHub Actions `workflow_dispatch` for GKE up/down
 - Terraform sidecar if a side-by-side comparison is useful
-- Pulumi Cloud OIDC / ESC instead of `PULUMI_ACCESS_TOKEN` (team-shaped secret model)
+- Pulumi ESC for app/stack secrets (CI login already uses Pulumi OIDC)
 - Live probe of the GKE lab from the homepage
 
 ### Out of scope
@@ -161,7 +161,8 @@ What a visitor sees in 90 seconds on [resume.solla.app](https://resume.solla.app
 - `Pulumi.yaml` and allowlisted stack configs (`Pulumi.dev.yaml`, `Pulumi.local.yaml`, `Pulumi.lab.yaml`) **are** committed.
 - Public Cloud Run is unauthenticated on purpose.
 - Local applies use Application Default Credentials; no downloaded service-account keys.
-- GitLab CI: WIF + `PULUMI_ACCESS_TOKEN` (masked, **not** Protected). That token is not stored on GitHub.
+- GitLab CI stores no cloud secrets: WIF for GCP, and Pulumi Cloud OIDC for state. Pulumi Cloud trusts `https://gitlab.com` as an OIDC issuer (`gitlab-ci`) with one allow policy: `aud` `urn:pulumi:org:michael-solla-gmail-com`, `sub` any branch of `michael.solla/pulumi-cloud-solla-resume`, issuing a 2-hour personal token. Manage it in Pulumi Cloud → Settings → Access Management → OIDC Issuers.
+- GitHub `main` is branch-protected: PR required (0 approvals), admins included, no force-push or delete. Because the copy job force-pushes `main` to GitLab, this is what actually guards the deploy branch.
 - `GITLAB_TOKEN` on GitHub is copy-only (`write_repository`).
 - Project-IAM grants for `gitlab-ci-deployer` must be applied once with a privileged identity; CI cannot self-escalate.
 - CI identities are split and GCP enforces it: any branch's `pulumi preview` runs as `gitlab-ci-previewer` (project Viewer, read-only); only `main`-branch pipelines can impersonate `gitlab-ci-deployer`.
