@@ -196,10 +196,10 @@ flowchart LR
       </ul>
       <h2>Security</h2>
       <p>
-        GCP is keyless WIF — no service-account JSON in CI. Pulumi Cloud uses a GitLab
-        <code>PULUMI_ACCESS_TOKEN</code> (masked, not Protected) so feature-branch
-        <code>preview</code> can log in. That is acceptable on a solo personal repo; a team would
-        typically use Pulumi OIDC/ESC and protected branches. The token lives only on GitLab.
+        CI holds no long-lived cloud secrets. Each GitLab job swaps its own short-lived OIDC
+        token for GCP access (Workload Identity Federation) and for a Pulumi Cloud login (Pulumi
+        OIDC). Feature branches get a read-only GCP identity for <code>preview</code>; only
+        <code>main</code> can deploy, and <code>main</code> only changes through a pull request.
       </p>
     </div>
   </section>

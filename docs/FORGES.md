@@ -85,8 +85,8 @@ flowchart TB
     Token["GITLAB_TOKEN<br/>PAT write_repository only"]
   end
 
-  subgraph gitlabSecrets [GitLab — CI/CD variables]
-    Pulumi["PULUMI_ACCESS_TOKEN<br/>masked, not Protected"]
+  subgraph oidc [GitLab job OIDC tokens — minted per job]
+    Pulumi["PULUMI_ID_TOKEN → Pulumi Cloud<br/>GCP_ID_TOKEN → GCP WIF"]
   end
 
   subgraph never [Not stored on GitHub]
@@ -104,7 +104,7 @@ flowchart TB
 | Source of truth for commits | Yes | Copy |
 | Humans and Cursor Cloud Agents | Yes | Not on Free |
 | `pulumi preview` / `pulumi up` | No | Yes |
-| `PULUMI_ACCESS_TOKEN` | No | Yes (masked, **not** Protected) |
+| Pulumi Cloud login | No | OIDC token exchange, no stored secret |
 | `GITLAB_TOKEN` (repo write) | Yes | No |
 | WIF trust (`project_path`) | No | Yes — pinned to this GitLab project |
 
@@ -156,16 +156,11 @@ After `GITLAB_TOKEN` is set:
 
 Later pushes copy just the ref that changed. Branch or tag deletes on GitHub delete the same ref on GitLab. The workflow **refuses to delete `main`**.
 
-### 5. Feature-branch preview and the Pulumi token
+### 5. Pulumi Cloud login (OIDC)
 
-GitLab **Protected** variables are injected only on protected branches (usually `main`). Feature branches are not protected, so a Protected `PULUMI_ACCESS_TOKEN` makes `pulumi:preview` fail at `pulumi login`.
+CI does not store a Pulumi token. Each job gets a GitLab `PULUMI_ID_TOKEN` (audience `urn:pulumi:org:michael-solla-gmail-com`) and runs `pulumi login --oidc-token`, which swaps it for a 2-hour personal access token.
 
-1. GitLab project → **Settings → CI/CD → Variables** → `PULUMI_ACCESS_TOKEN`.
-2. Keep **Masked**.
-3. Leave **Protected** unchecked.
-4. Retry the failed `pulumi:preview` job (or push again).
-
-On this personal repo that is acceptable: only the owner (and the GitHub copy token) can push branches. A team setup would typically use a second, non-protected preview token instead of unprotecting the deploy token.
+Pulumi Cloud → **Settings → Access Management → OIDC Issuers → `gitlab-ci`** holds the trust: issuer `https://gitlab.com`, one allow policy matching `aud` and `sub` = `project_path:michael.solla/pulumi-cloud-solla-resume:ref_type:branch:ref:*`. If the GitLab project is renamed or moved, update that `sub` rule as well as `infra/gitlab-wif.ts`.
 
 The `docker` PATH warning from `gcloud auth configure-docker` is noise. The job already has Docker via the `docker:dind` service; Pulumi talks to `DOCKER_HOST`.
 
@@ -205,7 +200,7 @@ A later, thin GitHub Actions **lint/test** workflow is fine. A second Cloud Run 
 | `could not read Username for 'https://gitlab.com'` | Git talked to GitLab git HTTP without Basic auth. The workflow now sends `Authorization: Basic` with username `oauth2` and the PAT. Re-run on a commit that includes that fix. |
 | `HTTP 401` / `403` from GitLab | Token expired, wrong scope (`write_repository` required), or the user cannot write that project. |
 | `HTTP 404` from GitLab | Project path is wrong, or the project is private and the token cannot see it. |
-| `PULUMI_ACCESS_TOKEN must be set` / empty token on `pulumi:preview` | GitLab variable is **Protected**. Uncheck Protected, keep Masked, retry the job. |
+| `pulumi login` fails with an OIDC / token-exchange error | The `gitlab-ci` OIDC issuer policy in Pulumi Cloud no longer matches the job's `sub` (project moved/renamed), or the issuer was deleted. |
 | GitLab deploy after a feature push | That push updated `main`. Feature branches must not be named `main`. |
 | WIF / `attribute.project_path` errors | GitLab project path no longer matches `infra/gitlab-wif.ts`. |
 | Histories diverge | Someone pushed to GitLab only. Re-run the workflow with **full mirror**. |

@@ -103,7 +103,7 @@ export class GitlabCiWif extends pulumi.ComponentResource {
     );
 
     // Project-level roles for what CI deploys. Pulumi *state* lives in
-    // Pulumi Cloud (via PULUMI_ACCESS_TOKEN in CI), not GCP, so no
+    // Pulumi Cloud (CI logs in with a GitLab OIDC token), not GCP, so no
     // storage/state roles are needed here. Artifact Registry admin is
     // granted on the one repository in index.ts, not here. Enabling a new
     // API, creating service accounts and changing IAM are not CI's job:
