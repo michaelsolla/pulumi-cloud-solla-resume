@@ -74,8 +74,10 @@ stages:
     # 2. Build an `external_account` credential config that impersonates
     #    GCP_SERVICE_ACCOUNT using that token. This only succeeds because the
     #    token's `project_path` claim matches the attribute condition on the
-    #    WIF provider, and that principal set holds `iam.workloadIdentityUser`
-    #    on the service account (both set up in infra/gitlab-wif.ts).
+    #    WIF provider, and the token's principal set holds
+    #    `iam.workloadIdentityUser` on that service account: any branch for
+    #    the previewer, the `main` branch only for the deployer (both set up
+    #    in infra/gitlab-wif.ts).
     - >
       gcloud iam workload-identity-pools create-cred-config
       "${GCP_WORKLOAD_IDENTITY_PROVIDER}"
