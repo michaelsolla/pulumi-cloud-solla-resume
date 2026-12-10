@@ -1,3 +1,4 @@
+import { execSync } from "child_process";
 import * as path from "path";
 import * as docker from "@pulumi/docker";
 import * as gcp from "@pulumi/gcp";
@@ -99,6 +100,19 @@ const repository = new gcp.artifactregistry.Repository(
   { dependsOn: enabledApis },
 );
 
+// Commit the image is built from, shown on the page. GitLab CI provides it;
+// local builds ask git. Same SHA on GitHub and GitLab (the copy is exact).
+function git(args: string): string {
+  try {
+    return execSync(`git ${args}`, { cwd: appPath }).toString().trim();
+  } catch {
+    return "";
+  }
+}
+const gitCommit = process.env.CI_COMMIT_SHA || git("rev-parse HEAD");
+const gitCommitTime =
+  process.env.CI_COMMIT_TIMESTAMP || git("log -1 --format=%cI");
+
 const imageName = pulumi.interpolate`${region}-docker.pkg.dev/${project}/${repositoryId}/hello-world:latest`;
 
 const image = new docker.Image(
@@ -109,6 +123,10 @@ const image = new docker.Image(
       context: appPath,
       dockerfile: path.join(appPath, "Dockerfile"),
       platform: containerPlatform,
+      args: {
+        GIT_COMMIT: gitCommit,
+        GIT_COMMIT_TIME: gitCommitTime,
+      },
     },
   },
   { dependsOn: [repository] },
