@@ -6,6 +6,34 @@ const path = require("path");
 const port = Number(process.env.PORT) || 8080;
 const resumeFileName = "Michael Solla - Resume - Cloud Platform Engineer.pdf";
 const resumePath = path.join(__dirname, "assets", resumeFileName);
+const repoUrl = "https://github.com/michaelsolla/pulumi-cloud-solla-resume";
+
+// What is serving this page. Cloud Run sets K_REVISION; the image build sets
+// GIT_COMMIT and GIT_COMMIT_TIME (see Dockerfile). Filtered to safe characters
+// because they go into HTML.
+const revision = (process.env.K_REVISION || "").replace(/[^a-zA-Z0-9-]/g, "");
+const commit = (process.env.GIT_COMMIT || "").replace(/[^a-f0-9]/g, "");
+const commitDate = (() => {
+  const date = new Date(process.env.GIT_COMMIT_TIME || "");
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      });
+})();
+const deployLine = [
+  revision ? `Serving Cloud Run revision <code>${revision}</code>` : "Local build",
+  commit
+    ? `built from commit <a href="${repoUrl}/commit/${commit}" rel="noopener noreferrer" target="_blank"><code>${commit.slice(0, 7)}</code></a>`
+    : "",
+  commitDate ? `(${commitDate})` : "",
+]
+  .filter(Boolean)
+  .join(" · ")
+  .replace(" · (", " (");
 
 // The page's one inline script. Its hash goes into the Content-Security-Policy
 // below, so editing it here keeps the policy in step automatically.
@@ -29,14 +57,14 @@ const baseHeaders = {
 };
 
 // Mermaid comes from jsDelivr and injects inline styles into its SVG, hence
-// 'unsafe-inline' for styles only. The GitLab badge is the one remote image.
+// 'unsafe-inline' for styles only.
 // object-src/frame-src 'self' let the <embed> show /resume.pdf (Chrome's
 // PDF viewer loads it as a frame).
 const homePagePolicy = [
   "default-src 'none'",
   `script-src 'sha256-${mermaidScriptHash}' https://cdn.jsdelivr.net`,
   "style-src 'unsafe-inline'",
-  "img-src 'self' data: https://gitlab.com",
+  "img-src 'self' data:",
   "object-src 'self'",
   "frame-src 'self'",
   "base-uri 'none'",
@@ -89,7 +117,8 @@ const homePage = `<!DOCTYPE html>
     .meta { margin: 0; color: #64748b; font-size: 0.875rem; line-height: 1.6; }
     .repo-links { margin: 0.5rem 0 0; color: #64748b; font-size: 0.875rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem 0.9rem; }
     .repo-links a { margin-right: 0; }
-    .pipeline-badge { height: 20px; vertical-align: middle; }
+    .deploy { margin: 0.6rem 0 0; color: #64748b; font-size: 0.82rem; }
+    .deploy code { font-size: 0.8rem; color: #334155; }
     .badges { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.65rem; }
     .badge {
       font-size: 0.75rem;
@@ -186,10 +215,9 @@ const homePage = `<!DOCTYPE html>
         <a href="https://github.com/michaelsolla/pulumi-cloud-solla-resume" rel="noopener noreferrer" target="_blank">GitHub</a>
         ·
         <a href="https://gitlab.com/michael.solla/pulumi-cloud-solla-resume" rel="noopener noreferrer" target="_blank">GitLab</a>
+        ·
+        <a href="https://gitlab.com/michael.solla/pulumi-cloud-solla-resume/-/pipelines?ref=main" rel="noopener noreferrer" target="_blank">Deploy pipelines</a>
       </span>
-      <a href="https://gitlab.com/michael.solla/pulumi-cloud-solla-resume/-/pipelines?ref=main" rel="noopener noreferrer" target="_blank">
-        <img class="pipeline-badge" alt="GitLab pipeline (main)" src="https://gitlab.com/michael.solla/pulumi-cloud-solla-resume/badges/main/pipeline.svg">
-      </a>
     </p>
     <div class="badges" aria-label="Tech stack">
       <span class="badge">Pulumi</span>
@@ -198,11 +226,13 @@ const homePage = `<!DOCTYPE html>
       <span class="badge">Docker</span>
       <span class="badge">GitLab CI + WIF</span>
       <span class="badge">GKE Autopilot lab</span>
+      <span class="badge">AI agents (Claude Code)</span>
     </div>
     <div class="status" aria-label="Runtime status">
       <span class="pill"><span class="dot dot-live" aria-hidden="true"></span> Cloud Run — live (this page)</span>
       <span class="pill"><span class="dot dot-idle" aria-hidden="true"></span> GKE Autopilot lab — offline by default</span>
     </div>
+    <p class="deploy">${deployLine}</p>
   </header>
   <section class="platform" aria-label="Architecture and trade-offs">
     <div>
@@ -238,6 +268,23 @@ flowchart LR
         token for GCP access (Workload Identity Federation) and for a Pulumi Cloud login (Pulumi
         OIDC). Feature branches get a read-only GCP identity for <code>preview</code>; only
         <code>main</code> can deploy, and <code>main</code> only changes through a pull request.
+      </p>
+      <h2>How I build and run it</h2>
+      <p>
+        I build and operate this site with AI coding agents, mostly Claude Code. The agent does
+        most of the hands-on work: infrastructure changes, investigating failures, CI fixes and
+        docs. I review, approve and make the calls. The guardrails are what make that safe to
+        hand off:
+      </p>
+      <ul>
+        <li>Work lands only through pull requests; <code>main</code> is branch-protected.</li>
+        <li>Every branch gets a read-only <code>pulumi preview</code> before anything can deploy.</li>
+        <li>The deploy identity can't change permissions, so IAM changes need me.</li>
+        <li>An uptime alert and budget caps catch what slips through.</li>
+      </ul>
+      <p>
+        The commit history is the record, including the occasional red pipeline, with what
+        went wrong and the fix written down.
       </p>
     </div>
   </section>

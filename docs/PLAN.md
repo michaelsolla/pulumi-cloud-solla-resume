@@ -133,7 +133,8 @@ What a visitor sees in 90 seconds on [resume.solla.app](https://resume.solla.app
 - [x] Homepage architecture (Mermaid): human + cloud agent → GitHub → GitLab CI + WIF → Cloud Run; kind and Autopilot as labs, not the public URL
 - [x] Trade-offs (decision-making, not a feature list): Pulumi vs Terraform; Cloud Run always-on vs GKE on-demand; ClusterIP and no HTTP(S) LB; GitHub for humans and cloud agents, GitLab for deploy
 - [x] Honest status: Cloud Run **live** (the page is the proof); GKE lab **offline by default** (no public GKE URL; no cluster left running just for a green badge)
-- [x] GitHub + GitLab links; GitLab pipeline badge (WIF deploy)
+- [x] GitHub + GitLab links and a link to the deploy pipelines. A deploy line (Cloud Run revision + the commit it was built from) replaced the GitLab badge, which can't render while the GitLab project is private
+- [x] "How I build and run it": AI agents (Claude Code) do most hands-on work; PRs, previews, least-privilege deploys and alerting are the guardrails
 - [x] Security, stated plainly: CI is keyless. GitLab OIDC tokens are exchanged for GCP access (WIF) and for a short-lived Pulumi Cloud login (Pulumi OIDC); feature branches get a read-only GCP identity, and GitHub `main` only changes through a PR.
 - [x] README: short summary, live URL, stack, setup, GitHub vs GitLab roles
 
