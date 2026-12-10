@@ -10,8 +10,8 @@
     "typescript": "^5.7.0"
   },
   "dependencies": {
-    "@pulumi/docker": "^4.11.2",
-    "@pulumi/gcp": "^8.41.1",
+    "@pulumi/docker": "^5.3.0",
+    "@pulumi/gcp": "^10.6.0",
     "@pulumi/pulumi": "^3.280.0"
   },
   "overrides": {
