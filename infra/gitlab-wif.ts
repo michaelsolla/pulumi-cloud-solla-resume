@@ -113,6 +113,11 @@ export class GitlabCiWif extends pulumi.ComponentResource {
       "roles/serviceusage.serviceUsageViewer", // read API enablement state
       "roles/browser", // resourcemanager.projects.get, used by getProjectOutput()
       "roles/compute.viewer", // compute.regions.list, probed by the gcp provider on startup
+      // Site uptime check and its email alert (index.ts). Narrow roles
+      // instead of monitoring.editor: no dashboards, metrics writes, etc.
+      "roles/monitoring.uptimeCheckConfigEditor",
+      "roles/monitoring.alertPolicyEditor",
+      "roles/monitoring.notificationChannelEditor",
     ];
 
     for (const role of projectRoles) {

@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -5,6 +6,43 @@ const path = require("path");
 const port = Number(process.env.PORT) || 8080;
 const resumeFileName = "Michael Solla - Resume - Cloud Platform Engineer.pdf";
 const resumePath = path.join(__dirname, "assets", resumeFileName);
+
+// The page's one inline script. Its hash goes into the Content-Security-Policy
+// below, so editing it here keeps the policy in step automatically.
+const mermaidScript = `
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "strict" });
+  `;
+const mermaidScriptHash = crypto
+  .createHash("sha256")
+  .update(mermaidScript)
+  .digest("base64");
+
+// Sent on every response. HSTS is redundant for .app (the whole TLD is
+// HSTS-preloaded) but also covers the *.run.app URL.
+const baseHeaders = {
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+};
+
+// Mermaid comes from jsDelivr and injects inline styles into its SVG, hence
+// 'unsafe-inline' for styles only. The GitLab badge is the one remote image.
+// object-src/frame-src 'self' let the <embed> show /resume.pdf (Chrome's
+// PDF viewer loads it as a frame).
+const homePagePolicy = [
+  "default-src 'none'",
+  `script-src 'sha256-${mermaidScriptHash}' https://cdn.jsdelivr.net`,
+  "style-src 'unsafe-inline'",
+  "img-src 'self' data: https://gitlab.com",
+  "object-src 'self'",
+  "frame-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 const homePage = `<!DOCTYPE html>
 <html lang="en">
@@ -206,24 +244,27 @@ flowchart LR
   <main>
     <embed src="/resume.pdf" type="application/pdf" title="Michael Solla Resume" />
   </main>
-  <script type="module">
-    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-    mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "strict" });
-  </script>
+  <script type="module">${mermaidScript}</script>
 </body>
 </html>`;
 
 function sendFile(res, filePath, contentType, disposition) {
   fs.readFile(filePath, (err, data) => {
     if (err) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.writeHead(404, {
+        ...baseHeaders,
+        "Content-Type": "text/plain; charset=utf-8",
+      });
       res.end("Resume not found\n");
       return;
     }
 
     res.writeHead(200, {
+      ...baseHeaders,
       "Content-Type": contentType,
       "Content-Disposition": disposition,
+      // Only this site's own page may embed the PDF.
+      "Content-Security-Policy": "frame-ancestors 'self'",
     });
     res.end(data);
   });
@@ -233,7 +274,11 @@ const server = http.createServer((req, res) => {
   const url = req.url?.split("?")[0] ?? "/";
 
   if (url === "/" || url === "/index.html") {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.writeHead(200, {
+      ...baseHeaders,
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": homePagePolicy,
+    });
     res.end(homePage);
     return;
   }
@@ -248,7 +293,10 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.writeHead(404, {
+    ...baseHeaders,
+    "Content-Type": "text/plain; charset=utf-8",
+  });
   res.end("Not found\n");
 });
 
