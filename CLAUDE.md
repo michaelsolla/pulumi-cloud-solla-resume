@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A portfolio resume site (`https://resume.solla.app`): one tiny Node container in `app/`, deployed to **Google Cloud Run** with **Pulumi TypeScript**. The same container also runs on a local **kind** cluster and an on-demand **GKE Autopilot** lab. The repo is deliberately Pulumi-first and GCP-first; `docs/PLAN.md` holds the roadmap and what is out of scope.
+
+GCP project `pulumi-gcp-ed-msolla`, region `us-central1`. Pulumi state lives in Pulumi Cloud.
+
+## Commands
+
+There are no tests or linters. Each Pulumi project is its own npm package; type-check with `npm run build` (runs `tsc`) inside it.
+
+```bash
+# Run the app locally (no deps; serves on $PORT, default 8080)
+node app/server.js
+
+# Cloud Run stack (production)
+cd infra && npm install && pulumi stack select dev && pulumi preview
+
+# Local kind cluster (requires kind + Docker running)
+./scripts/k8s-up.sh            # creates cluster, inits/selects stack "local", pulumi up
+./scripts/k8s-down.sh [--cluster]
+
+# GKE Autopilot lab (costs money while up; tear down when idle)
+./scripts/gke-up.sh            # stack "lab"; needs gke-gcloud-auth-plugin
+./scripts/gke-down.sh
+```
+
+Do not run `pulumi up` on the `infra/` `dev` stack locally unless asked: production deploys go through GitLab CI.
+
+## Architecture
+
+**Three Pulumi projects, one container.**
+
+- `infra/` (project `pulumi-gcp-ed`, stack `dev`): enables APIs, creates the Artifact Registry repo, builds and pushes `app/` with `docker.Image` (`linux/amd64`), deploys Cloud Run v2 (public `allUsers` invoker, scale 0–2), and maps the custom domain. Cloud Run is pinned to `image.repoDigest`, not `:latest`, so each push rolls a new revision. `gitlab-wif.ts` is a ComponentResource that sets up keyless Workload Identity Federation for GitLab CI (pool/provider restricted to the GitLab project path, plus the `gitlab-ci-deployer` service account). Resource names still say `hello-world` from the project's origin; renaming them would replace live resources.
+- `infra-k8s/` (stack `local`): builds the same Dockerfile for `linux/arm64` with `skipPush`, loads it into kind via a `@pulumi/command` `kind load`, and deploys a Namespace/Deployment/ClusterIP Service (`imagePullPolicy: Never`). Not in CI.
+- `infra-gke/` (stack `lab`): regional Autopilot cluster on the latest version of the configured release channel (default `REGULAR`), `deletionProtection` off. It does not build an image: it reads `imageDigest` from the Cloud Run stack through a `StackReference` (config `cloudRunStack`), or from `pulumi config set image`. Not in CI.
+
+Stack config files are committed (`Pulumi.dev.yaml`, `Pulumi.local.yaml`, `Pulumi.lab.yaml`); `.gitignore` blocks any other `Pulumi.*.yaml`, so a new stack needs an allowlist entry.
+
+**Two forges.** GitHub is where commits land (humans and agents). `.github/workflows/mirror-to-gitlab.yml` force-pushes every ref to GitLab and mirrors deletes. GitLab is the only deploy path: `.gitlab-ci.yml` runs `pulumi preview` on non-main branches and `pulumi up` on `main`, authenticating to GCP via WIF and building in Docker-in-Docker. Never add a deploy to GitHub Actions. Details and troubleshooting: `docs/FORGES.md`.
+
+**The app.** `app/server.js` is a dependency-free `http` server: `/` returns an inline HTML page that embeds the resume, and `/resume.pdf` serves `app/assets/…Resume - Cloud Platform Engineer.pdf`. Changing the PDF's filename means updating `resumeFileName` in `server.js`.
+
+## Docs
+
+- `docs/PLAN.md`: roadmap, current architecture diagram, security notes
+- `docs/FORGES.md`: GitHub→GitLab mirror setup, required secrets
+- `docs/K8S-LOCAL.md`, `docs/GKE.md`: lab walkthroughs
+- `docs/CUSTOM-DOMAIN.md`: domain verification and Cloudflare DNS (DNS-only, grey cloud)
