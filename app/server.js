@@ -8,6 +8,37 @@ const resumeFileName = "Michael Solla - Resume - Cloud Platform Engineer.pdf";
 const resumePath = path.join(__dirname, "assets", resumeFileName);
 const repoUrl = "https://github.com/michaelsolla/pulumi-cloud-solla-resume";
 
+// Page images of the resume (resume-1.png, ...), rendered from the PDF in the
+// Dockerfile. Phones and tablets get these instead of the <embed>, because
+// Safari on iOS/iPadOS cannot show a PDF inside a page. When server.js runs
+// outside Docker there are none, and every device gets the <embed>.
+const pagesDir = path.join(__dirname, "pages");
+const resumePages = (() => {
+  let files;
+  try {
+    files = fs.readdirSync(pagesDir);
+  } catch {
+    return [];
+  }
+  return files
+    .filter((file) => /^resume-\d+\.png$/.test(file))
+    .sort((a, b) => parseInt(a.slice(7), 10) - parseInt(b.slice(7), 10))
+    .map((file) => {
+      // Width and height from the PNG header, so the page doesn't jump while
+      // images load.
+      const header = fs.readFileSync(path.join(pagesDir, file)).subarray(16, 24);
+      return { file, width: header.readUInt32BE(0), height: header.readUInt32BE(4) };
+    });
+})();
+const resumePagesHtml = resumePages
+  .map(
+    (page, i) =>
+      `<img src="/${page.file}" width="${page.width}" height="${page.height}" ` +
+      // Lazy, so devices that hide the images (desktops) never download them.
+      `alt="Resume, page ${i + 1} of ${resumePages.length}" loading="lazy" decoding="async">`,
+  )
+  .join("\n      ");
+
 // What is serving this page. Cloud Run sets K_REVISION; the image build sets
 // GIT_COMMIT and GIT_COMMIT_TIME (see Dockerfile). Filtered to safe characters
 // because they go into HTML.
@@ -188,9 +219,25 @@ const homePage = `<!DOCTYPE html>
       border-radius: 0.5rem;
       background: #fff;
     }
+    .resume-pages { display: none; }
+    .resume-pages img {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-bottom: 1rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 0.5rem;
+      background: #fff;
+    }
     @media (max-width: 900px) {
       .platform { grid-template-columns: 1fr; }
       embed { height: 70vh; }
+    }
+    /* Touch devices (phones, tablets) get page images: iOS Safari can't show
+       the embedded PDF. Only when the images exist (see resumePages). */
+    @media (hover: none) and (pointer: coarse) {
+      main.has-pages embed { display: none; }
+      main.has-pages .resume-pages { display: block; }
     }
   </style>
 </head>
@@ -288,14 +335,17 @@ flowchart LR
       </p>
     </div>
   </section>
-  <main>
+  <main${resumePages.length ? ' class="has-pages"' : ""}>
     <embed src="/resume.pdf" type="application/pdf" title="Michael Solla Resume" />
+    <div class="resume-pages">
+      ${resumePagesHtml}
+    </div>
   </main>
   <script type="module">${mermaidScript}</script>
 </body>
 </html>`;
 
-function sendFile(res, filePath, contentType, disposition) {
+function sendFile(res, filePath, contentType, disposition = "inline") {
   fs.readFile(filePath, (err, data) => {
     if (err) {
       res.writeHead(404, {
@@ -327,6 +377,14 @@ const server = http.createServer((req, res) => {
       "Content-Security-Policy": homePagePolicy,
     });
     res.end(homePage);
+    return;
+  }
+
+  // Only the page images found at startup are served, so the URL can never
+  // reach another file.
+  const page = resumePages.find((p) => url === `/${p.file}`);
+  if (page) {
+    sendFile(res, path.join(pagesDir, page.file), "image/png");
     return;
   }
 
