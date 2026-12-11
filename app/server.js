@@ -20,10 +20,17 @@ const resumePages = (() => {
   } catch {
     return [];
   }
+  // Keep only the page numbers and rebuild each name from its number, so no
+  // string read from disk ever reaches the HTML or a file path.
   return files
-    .filter((file) => /^resume-\d+\.png$/.test(file))
-    .sort((a, b) => parseInt(a.slice(7), 10) - parseInt(b.slice(7), 10))
-    .map((file) => {
+    .map((file) => /^resume-(\d+)\.png$/.exec(file))
+    .filter(Boolean)
+    // pdftoppm zero-pads the number for 10+ pages (resume-01.png): keep the
+    // width, not the text.
+    .map((match) => ({ number: Number.parseInt(match[1], 10), width: match[1].length }))
+    .sort((a, b) => a.number - b.number)
+    .map(({ number, width }) => {
+      const file = `resume-${String(number).padStart(width, "0")}.png`;
       // Width and height from the PNG header, so the page doesn't jump while
       // images load.
       const header = fs.readFileSync(path.join(pagesDir, file)).subarray(16, 24);
