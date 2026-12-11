@@ -36,9 +36,12 @@ const projectInfo = gcp.organizations.getProjectOutput({
   projectId: project,
 });
 
-// GitLab project path in `namespace/project` form. Only pipelines running in
-// this exact GitLab project can authenticate via Workload Identity
-// Federation; see gitlab-wif.ts for the full handshake.
+// The GitLab project whose pipelines may authenticate via Workload Identity
+// Federation; see gitlab-wif.ts for the full handshake. Trust is keyed on the
+// numeric project ID, which GitLab never reuses. The path is kept only as a
+// readable attribute: a renamed or deleted namespace frees the path for
+// someone else to register, but not the ID.
+const gitlabProjectId = config.get("gitlabProjectId") || "85228153";
 const gitlabProjectPath =
   config.get("gitlabProjectPath") ||
   "michael.solla/pulumi-cloud-solla-resume";
@@ -62,6 +65,7 @@ const gitlabCiWif = new GitlabCiWif(
   "gitlab-ci",
   {
     projectId: project,
+    gitlabProjectId,
     gitlabProjectPath,
     runtimeServiceAccountEmail: runtimeServiceAccount.email,
   },

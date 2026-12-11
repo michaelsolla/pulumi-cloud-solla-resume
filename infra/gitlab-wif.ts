@@ -5,9 +5,16 @@ export interface GitlabCiWifArgs {
   /** GCP project ID that owns the pool, provider, and deployer service account. */
   projectId: pulumi.Input<string>;
   /**
+   * Numeric GitLab project ID, e.g. `85228153`. Only pipelines running in
+   * this exact GitLab project can federate. The ID, unlike the path, is
+   * never reused, so a renamed or deleted namespace cannot be re-registered
+   * by someone else to inherit this trust.
+   */
+  gitlabProjectId: string;
+  /**
    * GitLab project path in `namespace/project` form, e.g.
-   * `michael.solla/pulumi-cloud-solla-resume`. Only pipelines running in this
-   * exact GitLab project can federate as the deployer service account.
+   * `michael.solla/pulumi-cloud-solla-resume`. Mapped as an attribute for
+   * readability in audit logs; it is not what trust is keyed on.
    */
   gitlabProjectPath: string;
   /**
@@ -24,9 +31,9 @@ export interface GitlabCiWifArgs {
  *
  * The handshake, end to end:
  * 1. A GitLab CI job requests a short-lived OIDC ID token (`id_tokens:` keyword).
- * 2. The token's issuer (`https://gitlab.com`) and claims (`sub`, `project_path`,
+ * 2. The token's issuer (`https://gitlab.com`) and claims (`sub`, `project_id`,
  *    `ref`) are checked against the WorkloadIdentityPoolProvider below.
- * 3. If `attribute.project_path` matches this GitLab project, GCP's Security
+ * 3. If `attribute.project_id` matches this GitLab project, GCP's Security
  *    Token Service exchanges the GitLab token for a short-lived federated GCP
  *    token. Which service account it may impersonate depends on the ref:
  *    - any branch of the project -> `gitlab-ci-previewer` (read-only)
@@ -72,9 +79,10 @@ export class GitlabCiWif extends pulumi.ComponentResource {
         workloadIdentityPoolProviderId: "gitlab-provider",
         displayName: "GitLab OIDC",
         // Only pipelines from this exact GitLab project may federate at all.
-        attributeCondition: `attribute.project_path == '${args.gitlabProjectPath}'`,
+        attributeCondition: `attribute.project_id == '${args.gitlabProjectId}'`,
         attributeMapping: {
           "google.subject": "assertion.sub",
+          "attribute.project_id": "assertion.project_id",
           "attribute.project_path": "assertion.project_path",
           "attribute.ref": "assertion.ref",
           // "true" only for pipelines on the main *branch* (a tag named
@@ -170,7 +178,7 @@ export class GitlabCiWif extends pulumi.ComponentResource {
 
     // The "keyless" trust edges. Any pipeline in the GitLab project may
     // impersonate the previewer; only main-branch pipelines the deployer.
-    const anyRef = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.project_path/${args.gitlabProjectPath}`;
+    const anyRef = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.project_id/${args.gitlabProjectId}`;
     const mainBranch = pulumi.interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.main_branch/true`;
 
     new gcp.serviceaccount.IAMMember(
