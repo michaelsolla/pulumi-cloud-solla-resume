@@ -106,9 +106,9 @@ flowchart TB
 | `pulumi preview` / `pulumi up` | No | Yes |
 | Pulumi Cloud login | No | OIDC token exchange, no stored secret |
 | `GITLAB_TOKEN` (repo write) | Yes | No |
-| WIF trust (`project_path`) | No | Yes — pinned to this GitLab project |
+| WIF trust (`project_id`) | No | Yes — pinned to this GitLab project's numeric ID |
 
-If the GitLab project is renamed or moved, `infra/gitlab-wif.ts` (`gitlabProjectPath`) must be updated and `pulumi up` applied **before** the copy target changes. WIF rejects jobs from a new path until that apply lands.
+Trust is keyed on the numeric GitLab project ID (`85228153`, config `gitlabProjectId`), not the path: GitLab never reuses an ID, while a renamed or deleted namespace frees its path for someone else to register. Renaming or moving the project keeps the ID, so GCP trust survives it; only the mirror's `GITLAB_PROJECT_PATH` and Pulumi's `sub` rule (below) need updating. A new GitLab project (new ID) needs `gitlabProjectId` updated and an owner `pulumi up` first.
 
 ---
 
@@ -160,7 +160,7 @@ Later pushes copy just the ref that changed. Branch or tag deletes on GitHub del
 
 CI does not store a Pulumi token. Each job gets a GitLab `PULUMI_ID_TOKEN` (audience `urn:pulumi:org:michael-solla-gmail-com`) and runs `pulumi login --oidc-token`, which swaps it for a 2-hour personal access token.
 
-Pulumi Cloud → **Settings → Access Management → OIDC Issuers → `gitlab-ci`** holds the trust: issuer `https://gitlab.com`, one allow policy matching `aud` and `sub` = `project_path:michael.solla/pulumi-cloud-solla-resume:ref_type:branch:ref:*`. If the GitLab project is renamed or moved, update that `sub` rule as well as `infra/gitlab-wif.ts`.
+Pulumi Cloud → **Settings → Access Management → OIDC Issuers → `gitlab-ci`** holds the trust: issuer `https://gitlab.com`, one allow policy matching `aud`, `project_id` = `85228153`, and `sub` = `project_path:michael.solla/pulumi-cloud-solla-resume:ref_type:branch:ref:*`. The `project_id` rule is what makes a re-registered path useless; if the project is renamed or moved, update the `sub` rule too.
 
 The `docker` PATH warning from `gcloud auth configure-docker` is noise. The job already has Docker via the `docker:dind` service; Pulumi talks to `DOCKER_HOST`.
 
@@ -202,7 +202,7 @@ A later, thin GitHub Actions **lint/test** workflow is fine. A second Cloud Run 
 | `HTTP 404` from GitLab | Project path is wrong, or the project is private and the token cannot see it. |
 | `pulumi login` fails with an OIDC / token-exchange error | The `gitlab-ci` OIDC issuer policy in Pulumi Cloud no longer matches the job's `sub` (project moved/renamed), or the issuer was deleted. |
 | GitLab deploy after a feature push | That push updated `main`. Feature branches must not be named `main`. |
-| WIF / `attribute.project_path` errors | GitLab project path no longer matches `infra/gitlab-wif.ts`. |
+| WIF / `attribute.project_id` errors | The pipeline runs in a different GitLab project than `gitlabProjectId` in `infra/`. |
 | Histories diverge | Someone pushed to GitLab only. Re-run the workflow with **full mirror**. |
 
 The copy **force-pushes** the GitHub ref. GitLab is the follower. A GitLab-only commit on the same branch is overwritten the next time GitHub pushes that ref.

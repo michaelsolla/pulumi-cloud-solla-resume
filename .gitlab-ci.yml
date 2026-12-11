@@ -77,7 +77,7 @@ stages:
     - echo "${GCP_ID_TOKEN}" > /tmp/gitlab-oidc-token.jwt
     # 2. Build an `external_account` credential config that impersonates
     #    GCP_SERVICE_ACCOUNT using that token. This only succeeds because the
-    #    token's `project_path` claim matches the attribute condition on the
+    #    token's `project_id` claim matches the attribute condition on the
     #    WIF provider, and the token's principal set holds
     #    `iam.workloadIdentityUser` on that service account: any branch for
     #    the previewer, the `main` branch only for the deployer (both set up
