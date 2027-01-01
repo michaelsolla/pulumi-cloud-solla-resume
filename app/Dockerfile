@@ -9,7 +9,7 @@ COPY assets/ /assets/
 RUN mkdir /pages && pdftoppm -png -r 150 /assets/*.pdf /pages/resume \
  && pngquant --force --ext .png --quality 70-95 --strip /pages/*.png
 
-FROM node:24-alpine
+FROM node:26-alpine
 
 WORKDIR /app
 
